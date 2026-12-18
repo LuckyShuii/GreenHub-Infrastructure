@@ -28,7 +28,7 @@ then manages sudo via `community.general.sudoers` (validated with `visudo`).
 - **`breakglass`**: last-resort **console-only** login for the DRP (KVM / rescue). Not in
   `users.yml`: password from the vault (`vault_breakglass_password_hash`), sudo behind that
   password, refused by sshd (`DenyUsers` drop-in), no SSH key ever. Skipped with a warning
-  while the vault holds no hash. Procedure and password custody: `docs/drp.md` §4.
+  while the vault holds no hash. Procedure and password custody: `docs/drp/README.md` §4.
 
 ## Offboarding
 

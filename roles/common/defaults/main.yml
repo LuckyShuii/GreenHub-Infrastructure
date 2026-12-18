@@ -26,7 +26,7 @@ system_users: []
 #
 # Gated on the hash: an environment whose vault does not hold vault_breakglass_password_hash
 # yet still deploys, and gets a warning instead of a passwordless sudoer. Generate the hash
-# with `mkpasswd -m sha-512` (whois package) — see docs/drp.md §4 for where the clear
+# with `mkpasswd -m sha-512` (whois package) — see docs/drp/README.md §4 for where the clear
 # password is kept and when it is rotated.
 common_breakglass_user: breakglass
 common_breakglass_password_hash: "{{ breakglass_password_hash | default('') }}"

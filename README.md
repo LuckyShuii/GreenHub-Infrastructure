@@ -205,7 +205,7 @@ make vault-rekey ENV=production    # rotate the passphrase
 
 ## Disaster recovery (DRP)
 
-[`docs/drp.md`](docs/drp.md) is the runbook: RTO/RPO targets, who does what, the recovery kit
+[`docs/drp/`](docs/drp/README.md) is the runbook: RTO/RPO targets, who does what, the recovery kit
 that must exist off the VPS, and the step-by-step for each scenario (VPS lost, data corrupted,
 admin access lost, disk full). The `breakglass` console account it relies on is deployed by
 the `common` role once `vault_breakglass_password_hash` is in the env vault.

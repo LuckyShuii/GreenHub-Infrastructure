@@ -1,5 +1,5 @@
 ---
-# Last-resort console login for the DRP (docs/drp.md §4). Deliberately outside users.yml:
+# Last-resort console login for the DRP (docs/drp/README.md §4). Deliberately outside users.yml:
 # that list is key-only nominative accounts, and this is neither.
 
 - name: Warn when no break-glass password is configured
@@ -7,7 +7,7 @@
     msg: >-
       vault_breakglass_password_hash is not set for {{ env_name | default('this env') }}:
       no break-glass account, so the KVM console has no account to log in with.
-      See docs/drp.md §4.
+      See docs/drp/README.md §4.
   when: common_breakglass_password_hash | length == 0
 
 # sshd first, the account second: the account must never exist, even for one task, while
@@ -19,7 +19,7 @@
   ansible.builtin.copy:
     content: |
       # {{ ansible_managed }}
-      # Break-glass account: console only (KVM / rescue). See docs/drp.md §4.
+      # Break-glass account: console only (KVM / rescue). See docs/drp/README.md §4.
       DenyUsers {{ common_breakglass_user }}
     dest: "{{ common_breakglass_sshd_dropin }}"
     owner: root

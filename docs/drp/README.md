@@ -10,13 +10,13 @@
 | Ticket | SCRUM-81 (epic SCRUM-54 « Backups & DRP ») |
 | Responsable | Lucas Boillot (`LBT`), Lead DevOps |
 | Suppléante | Oriane Corral (`OCL`), DevOps Cloud |
-| Source de vérité | ce fichier, dans le dépôt `GreenHub-Infrastructure`. La page Notion en est une copie |
+| Source de vérité | ce fichier, dans le dépôt `GreenHub-Infrastructure` (pas encore publié sur Notion) |
 | Dernière revue | 2026-12-18 |
 
 Ce document dit **quoi faire, dans quel ordre et qui le fait** quand la plateforme tombe. Il
 s'appuie sur les rôles Ansible, mais il n'en est pas un. Le « pourquoi » technique des
-sauvegardes est dans [`roles/backups/README.md`](../roles/backups/README.md). Celui du pare-feu
-et du VPN est dans [`firewall.md`](firewall.md) et [`vpn.md`](vpn.md).
+sauvegardes est dans [`roles/backups/README.md`](../../roles/backups/README.md). Celui du pare-feu
+et du VPN est dans [`firewall.md`](../firewall.md) et [`vpn.md`](../vpn.md).
 
 ---
 
@@ -73,8 +73,8 @@ Durées **estimées**. Remplacer chaque ligne par la mesure du premier exercice.
 |---|---|
 | Teams, canal de l'équipe | déclaration du sinistre et coordination |
 | Discord `#alerting` | alertes automatiques (Grafana, UptimeRobot), annonces de déploiement |
-| Espace client de l'hébergeur | console KVM, mode rescue, commande d'un VPS. **À compléter :** hébergeur, n° de contrat, URL de l'espace client, titulaire du compte |
-| Registrar DNS de `lucasboillot.fr` | enregistrements A. **À compléter :** registrar et titulaire |
+| Espace client de l'hébergeur | console KVM, mode rescue, commande d'un VPS. **À faire quand on aura un serveur :** hébergeur, n° de contrat, URL de l'espace client, titulaire du compte |
+| Registrar DNS de `lucasboillot.fr` | enregistrements A. **À faire quand on aura un serveur :** registrar et titulaire |
 
 ## 4. Le kit de reprise (hors du VPS)
 
@@ -145,7 +145,7 @@ Docker, monitoring, timers de backup. Tout est dans `site.yml`.
 | Élément | Pourquoi | Que faire |
 |---|---|---|
 | Base PostgreSQL | elle est dans un volume Docker du VPS | restaurer un dump (étape 6) |
-| CA OpenVPN | elle n'existe que sur le VPS ([`roles/openvpn/README.md`](../roles/openvpn/README.md)) | une nouvelle CA est créée : **tous les profils `.ovpn` sont à redistribuer** (étape 5) |
+| CA OpenVPN | elle n'existe que sur le VPS ([`roles/openvpn/README.md`](../../roles/openvpn/README.md)) | une nouvelle CA est créée : **tous les profils `.ovpn` sont à redistribuer** (étape 5) |
 | Jeu d'images IA et poids du modèle | ils sont copiés à la main dans `/opt/greener/image_dir` et `/opt/greener/models`, et ne sont pas sauvegardés | les recopier (étape 8) |
 | Version des images déployées | `/opt/greener/deployed-versions.yml` est perdu avec le VPS | reprendre le dernier SHA annoncé dans Discord ou dans les logs GitHub Actions |
 
@@ -185,10 +185,10 @@ Docker, monitoring, timers de backup. Tout est dans `site.yml`.
    make vpn-profiles ENV=production   # nouvelle CA : tous les profils ont changé
    ```
 
-   Redistribuer les `.ovpn` comme le décrit [`vpn.md`](vpn.md) §1 : de la main à la main, ou
+   Redistribuer les `.ovpn` comme le décrit [`vpn.md`](../vpn.md) §1 : de la main à la main, ou
    par un canal chiffré à destinataire unique. Puis, **VPN allumé**, rejouer sans les
    surcharges de l'étape 4 : l'inventaire pointe déjà sur `10.8.0.1`, et le pare-feu referme
-   le SSH public tout seul ([`firewall.md`](firewall.md) §3).
+   le SSH public tout seul ([`firewall.md`](../firewall.md) §3).
 
 6. **Restaurer le dernier dump.** La procédure outillée et testée est livrée par **SCRUM-80**
    (test de restauration, `OCL`). Tant qu'elle n'est pas fusionnée, voici la procédure
@@ -239,7 +239,7 @@ Docker, monitoring, timers de backup. Tout est dans `site.yml`.
    **Arrêter le chronomètre** quand `ECY` valide : c'est le RTO mesuré.
 
 8. **Service IA** (hors RTO, avec `HJM`) : recopier le jeu d'images et les poids du modèle
-   ([`roles/app_stack/README.md`](../roles/app_stack/README.md), sections *image_dir* et
+   ([`roles/app_stack/README.md`](../../roles/app_stack/README.md), sections *image_dir* et
    *embedding-model weights*), puis attendre la fin de l'indexation au démarrage du conteneur
    `ai`.
 
@@ -286,7 +286,7 @@ l'hébergeur.
    ```
 
 4. Rouvrir un accès temporaire si nécessaire : `sudo ufw allow 22/tcp`
-   ([`firewall.md`](firewall.md) §4).
+   ([`firewall.md`](../firewall.md) §4).
 5. **Corriger dans le dépôt** (PR), puis rejouer. Le rôle `firewall` supprime de lui-même la
    règle temporaire. Aucun correctif ne reste fait à la main sur le serveur.
 6. Changer le mot de passe break-glass (§4).
