@@ -14,7 +14,7 @@ CONNECT := $(if $(BOOTSTRAP),-e ansible_user=ubuntu)
 # come through a variable:  make deploy ENV=production ARGS="--tags backups"
 ARGS ?=
 
-.PHONY: deps lint check deploy ping vpn-profiles vault-edit vault-rekey
+.PHONY: deps lint check deploy ping vpn-profiles vault-edit vault-rekey breakglass-password
 
 deps: ## Install pinned collections
 	ansible-galaxy collection install -r requirements.yml -p ./.ansible/collections
@@ -40,3 +40,6 @@ vault-edit: ## Edit the $(ENV) encrypted secrets
 
 vault-rekey: ## Rotate the vault passphrase for the $(ENV) secrets
 	ansible-vault rekey $(VAULT)
+
+breakglass-password: ## Set or rotate the break-glass console password in the $(ENV) vault (hash only)
+	./scripts/breakglass-password.sh $(VAULT)

@@ -109,16 +109,23 @@ Le compte `breakglass` sert à ça, et seulement à ça :
 Le mettre en place (une fois par environnement) :
 
 ```bash
-mkpasswd -m sha-512            # paquet whois ; génère le hash du mot de passe choisi
-make vault-edit ENV=production # ajouter : vault_breakglass_password_hash: "<hash>"
-make deploy ENV=production ARGS="--tags breakglass"
+make breakglass-password ENV=production              # demande le mot de passe (ou en génère un)
+                                                     # et n'écrit que son hash dans le vault
+make deploy ENV=production ARGS="--tags breakglass"  # sur le serveur
 ```
+
+Le script ([`scripts/breakglass-password.sh`](../../scripts/breakglass-password.sh)) hache le
+mot de passe sur le poste, en SHA-512, puis écrit le hash dans le vault sous
+`vault_breakglass_password_hash`. Le mot de passe en clair ne touche jamais le disque. Si on
+laisse la saisie vide, il génère un mot de passe aléatoire et l'affiche **une seule fois** :
+il faut alors le ranger tout de suite dans le gestionnaire de mots de passe de `LBT` et de
+`OCL`. Le vault modifié se commite par une PR, comme tout le reste.
 
 Tant que le hash n'est pas dans le vault, le rôle n'installe pas le compte et affiche un
 avertissement à chaque déploiement.
 
-**Après chaque utilisation :** prévenir le canal Teams, puis changer le mot de passe (nouveau
-hash, `make vault-edit`, replay du tag `breakglass`). Un mot de passe tapé dans une console
+**Après chaque utilisation :** prévenir le canal Teams, puis changer le mot de passe
+(`make breakglass-password`, puis replay du tag `breakglass`). Un mot de passe tapé dans une console
 pendant un incident doit être considéré comme exposé.
 
 ## 5. Déclarer un sinistre

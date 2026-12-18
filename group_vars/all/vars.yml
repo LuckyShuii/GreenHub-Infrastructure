@@ -28,7 +28,7 @@ grafana_admin_password: "{{ vault_grafana_admin_password }}"
 # requires a copy kept outside git.
 backup_gpg_passphrase: "{{ vault_backup_gpg_passphrase }}"
 grafana_user_passwords: "{{ vault_grafana_user_passwords }}"
-# SHA-512 crypt hash (mkpasswd -m sha-512) of the break-glass console account's password —
+# SHA-512 crypt hash (set by `make breakglass-password`) of the break-glass console account's password —
 # the hash only; the clear password is kept offline, see docs/drp/README.md §4. `default('')` and
 # not the plain indirection: an env whose vault does not have it yet still deploys, and the
 # common role then skips the account with a warning.
