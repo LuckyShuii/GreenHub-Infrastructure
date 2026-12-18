@@ -15,3 +15,7 @@
 - name: Sudo rights
   ansible.builtin.import_tasks: sudoers.yml
   tags: [common, sudoers]
+
+- name: Break-glass console account (DRP)
+  ansible.builtin.import_tasks: breakglass.yml
+  tags: [common, breakglass]

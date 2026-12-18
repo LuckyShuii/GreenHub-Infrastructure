@@ -28,6 +28,11 @@ grafana_admin_password: "{{ vault_grafana_admin_password }}"
 # requires a copy kept outside git.
 backup_gpg_passphrase: "{{ vault_backup_gpg_passphrase }}"
 grafana_user_passwords: "{{ vault_grafana_user_passwords }}"
+# SHA-512 crypt hash (mkpasswd -m sha-512) of the break-glass console account's password —
+# the hash only; the clear password is kept offline, see docs/drp.md §4. `default('')` and
+# not the plain indirection: an env whose vault does not have it yet still deploys, and the
+# common role then skips the account with a warning.
+breakglass_password_hash: "{{ vault_breakglass_password_hash | default('') }}"
 # Passphrase protecting the OpenVPN CA private key. Unlike the others this one guards a
 # SIGNING key: whoever holds the key and this passphrase can mint a certificate for the VPN.
 # The key itself stays on the host (0600 root, never in git) and this is handed to easy-rsa

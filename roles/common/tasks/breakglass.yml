@@ -1,0 +1,81 @@
+---
+# Last-resort console login for the DRP (docs/drp.md §4). Deliberately outside users.yml:
+# that list is key-only nominative accounts, and this is neither.
+
+- name: Warn when no break-glass password is configured
+  ansible.builtin.debug:
+    msg: >-
+      vault_breakglass_password_hash is not set for {{ env_name | default('this env') }}:
+      no break-glass account, so the KVM console has no account to log in with.
+      See docs/drp.md §4.
+  when: common_breakglass_password_hash | length == 0
+
+# sshd first, the account second: the account must never exist, even for one task, while
+# sshd would still accept its password.
+#
+# 00- so it is read before anything else in the drop-in directory. DenyUsers accumulates
+# across files rather than being first-match-wins, but sitting first costs nothing.
+- name: Refuse the break-glass account over SSH
+  ansible.builtin.copy:
+    content: |
+      # {{ ansible_managed }}
+      # Break-glass account: console only (KVM / rescue). See docs/drp.md §4.
+      DenyUsers {{ common_breakglass_user }}
+    dest: "{{ common_breakglass_sshd_dropin }}"
+    owner: root
+    group: root
+    mode: "0644"
+  register: common_breakglass_sshd
+  notify: Reload sshd
+  when: common_breakglass_password_hash | length > 0
+
+# The whole config, not the drop-in alone: a drop-in validated in isolation says nothing
+# about how it combines with the rest. A broken sshd config on a host whose only remote way
+# in is SSH must fail the run here: the play stops, and the reload notified above never
+# fires, so the running sshd keeps its last good configuration.
+- name: Validate the sshd configuration
+  ansible.builtin.command: sshd -t
+  changed_when: false
+  when:
+    - common_breakglass_password_hash | length > 0
+    - common_breakglass_sshd is changed
+    - not ansible_check_mode
+
+- name: Flush the sshd reload before the account exists
+  ansible.builtin.meta: flush_handlers
+
+# no_log: a SHA-512 crypt hash is still offline-crackable material. update_password: always
+# so rotating the password is a vault edit and a replay, like every other secret.
+- name: Create the break-glass account
+  ansible.builtin.user:
+    name: "{{ common_breakglass_user }}"
+    password: "{{ common_breakglass_password_hash }}"
+    update_password: always
+    shell: /bin/bash
+    groups: [adm]
+    append: false
+    create_home: true
+    state: present
+  no_log: "{{ hide_secrets | default(true) }}"
+  when: common_breakglass_password_hash | length > 0
+
+# No authorized_keys, ever: a key added by hand is removed on the next replay. DenyUsers
+# already refuses it, this keeps the account free of a credential nobody reviewed.
+- name: Strip any SSH key from the break-glass account
+  ansible.builtin.file:
+    path: "/home/{{ common_breakglass_user }}/.ssh/authorized_keys"
+    state: absent
+  when: common_breakglass_password_hash | length > 0
+
+# sudo asks for the account's own password: whoever is at the console already typed it, and
+# a passwordless sudoer is exactly what the hash gate above exists to avoid.
+- name: Grant sudo to the break-glass account
+  community.general.sudoers:
+    name: "greener-{{ common_breakglass_user }}"
+    user: "{{ common_breakglass_user }}"
+    runas: "ALL:ALL"
+    commands: ALL
+    nopassword: false
+    state: present
+    validation: required
+  when: common_breakglass_password_hash | length > 0

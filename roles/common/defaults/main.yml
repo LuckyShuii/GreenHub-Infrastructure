@@ -17,3 +17,19 @@ common_base_packages:
 # Declarative account list comes from group_vars/all/users.yml (overridable per env if needed).
 # Fallback keeps the loops safe if an inventory omits it.
 system_users: []
+
+# --- Break-glass account (SCRUM-81, DRP) ---------------------------------------------------
+# Every users.yml account is key-only and SSH is VPN-only, so the hoster's KVM console — the
+# out-of-band path the DRP relies on when the VPN or sshd is broken — has nobody it can log
+# in. This is that last-resort login: a local password, sudo behind that same password, and
+# refused by sshd so it never becomes a remote way in.
+#
+# Gated on the hash: an environment whose vault does not hold vault_breakglass_password_hash
+# yet still deploys, and gets a warning instead of a passwordless sudoer. Generate the hash
+# with `mkpasswd -m sha-512` (whois package) — see docs/drp.md §4 for where the clear
+# password is kept and when it is rotated.
+common_breakglass_user: breakglass
+common_breakglass_password_hash: "{{ breakglass_password_hash | default('') }}"
+common_breakglass_sshd_dropin: /etc/ssh/sshd_config.d/00-breakglass-deny.conf
+# Ubuntu names the unit `ssh`, not `sshd`.
+common_sshd_service: ssh
