@@ -73,3 +73,28 @@ caddy_caddyfile_path: "/etc/caddy/Caddyfile"
 # greener-edge-5xx alert rule in roles/monitoring — turning this off makes that rule match
 # nothing, silently, so the two move together.
 caddy_access_log: true
+
+# --- Blue-green traffic switch (SCRUM-103 / SCRUM-104) ------------------------------------
+# On with the same per-env flag as app_stack (`bluegreen_enabled`, set in the inventory).
+# Then the app vhost no longer proxies to caddy_backend_upstream: it imports a one-line
+# snippet naming the live color's gateway, and greener-switch-color is what rewrites it.
+caddy_bg_enabled: "{{ bluegreen_enabled | default(false) }}"
+# Shared with app_stack through group_vars/all (see there); fallbacks for a standalone run.
+caddy_bg_colors: "{{ bluegreen_colors | default({'blue': 8081, 'green': 8082}) }}"
+caddy_bg_active_file: "{{ bluegreen_active_file | default('/etc/caddy/greener-upstream.caddy') }}"
+caddy_bg_initial_color: "{{ bluegreen_initial_color | default('blue') }}"
+caddy_bg_app_dir: "{{ bluegreen_app_dir | default('/opt/greener') }}"
+caddy_bg_project_prefix: "{{ bluegreen_project_prefix | default('greener') }}"
+caddy_bg_switch_script: "{{ bluegreen_switch_script | default('/usr/local/bin/greener-switch-color') }}"
+# How long the previous color stays up after a switch. Inside it, rolling back is one
+# reload; past it, the old color has to start again first (`--start`), AI indexing included.
+caddy_bg_grace: "{{ bluegreen_grace | default('10min') }}"
+# What "the target color is healthy" means before any traffic moves to it: through the
+# color's own gateway, so it proves gateway + backend + database in one request.
+caddy_bg_health_path: /health/db
+caddy_bg_health_tries: 5
+# `--start` of a stopped color waits this long for every service to be healthy.
+caddy_bg_start_timeout: 1500
+# The non-human CD account: the deploy playbook switches through it, with sudo on the
+# switch script and nothing else.
+caddy_bg_switch_user: "{{ webhook_user | default('deploy') }}"

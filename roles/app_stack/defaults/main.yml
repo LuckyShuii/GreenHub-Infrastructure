@@ -143,3 +143,37 @@ app_stack_mem_limits:
 # container created in between would keep an unlimited log.
 app_stack_log_max_size: "10m"
 app_stack_log_max_file: "3"
+
+# --- Blue-green (SCRUM-102) ----------------------------------------------------------------
+# Off by default, and per environment: set `bluegreen_enabled: true` in
+# inventories/<env>/group_vars/all/vars.yml. On, the stack splits in two:
+#   - the SHARED project (this role's usual docker-compose.yml): postgres + qdrant, once;
+#   - one project per COLOR ({{ app_stack_dir }}/blue, /green): gateway + backend + ai.
+# Caddy routes to exactly one color; see docs/blue-green.md for the whole mechanism.
+app_stack_blue_green: "{{ bluegreen_enabled | default(false) }}"
+
+# Shared constants (group_vars/all/vars.yml), read with a fallback so the role still renders
+# where they are not in scope. Caddy reads the same ones: the two roles must agree on which
+# port is which color and on where the active color is recorded.
+app_stack_bg_colors: "{{ bluegreen_colors | default({'blue': 8081, 'green': 8082}) }}"
+app_stack_bg_active_file: "{{ bluegreen_active_file | default('/etc/caddy/greener-upstream.caddy') }}"
+app_stack_bg_initial_color: "{{ bluegreen_initial_color | default('blue') }}"
+app_stack_bg_project_prefix: "{{ bluegreen_project_prefix | default('greener') }}"
+
+# The color this run renders and brings up. Empty = the ACTIVE one: a provisioning replay
+# refreshes what is live and never touches the idle color, let alone the traffic. deploy.yml
+# sets it to the idle color; only greener-switch-color ever moves the traffic.
+app_stack_bg_target: ""
+
+# Docker names of the two shared networks the colors join as external. greener_internal
+# keeps the name compose gave it in the single-stack layout (<project>_<key>), because the
+# monitoring role's postgres exporter is attached to it under that name.
+app_stack_bg_db_network: "{{ app_stack_bg_project_prefix }}_greener_internal"
+app_stack_bg_qdrant_network: "{{ app_stack_bg_project_prefix }}_qdrant"
+app_stack_bg_ai_models_volume: "{{ app_stack_bg_project_prefix }}_{{ app_stack_ai_models_volume }}"
+
+# A deploy into the idle color waits for EVERY colored service to be healthy, the AI
+# included, and the AI only opens its port once its startup indexing is done. The
+# single-stack 600 s was sized for one service at a time; 25 min covers a cold AI. To be
+# replaced by a measurement on the first VPS (docs/blue-green.md, "À tester").
+app_stack_bg_wait_timeout: 1500

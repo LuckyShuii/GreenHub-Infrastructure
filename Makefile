@@ -14,7 +14,8 @@ CONNECT := $(if $(BOOTSTRAP),-e ansible_user=ubuntu)
 # come through a variable:  make deploy ENV=production ARGS="--tags backups"
 ARGS ?=
 
-.PHONY: deps lint check deploy ping vpn-profiles vault-edit vault-rekey breakglass-password
+.PHONY: deps lint check deploy ping vpn-profiles vault-edit vault-rekey breakglass-password \
+	bg-status rollback switch-color
 
 deps: ## Install pinned collections
 	ansible-galaxy collection install -r requirements.yml -p ./.ansible/collections
@@ -43,3 +44,14 @@ vault-rekey: ## Rotate the vault passphrase for the $(ENV) secrets
 
 breakglass-password: ## Set or rotate the break-glass console password in the $(ENV) vault (hash only)
 	./scripts/breakglass-password.sh $(VAULT)
+
+# Blue-green (docs/blue-green.md). One Caddy reload each; refused if the target is unhealthy.
+bg-status: ## Show which blue-green color is live on $(ENV) and how each answers
+	ansible-playbook -i $(INVENTORY) $(CONNECT) rollback.yml -e bluegreen_status_only=true $(ARGS)
+
+rollback: ## Send $(ENV) traffic back to the other blue-green color
+	ansible-playbook -i $(INVENTORY) $(CONNECT) rollback.yml $(ARGS)
+
+switch-color: ## Send $(ENV) traffic to COLOR=blue|green
+	@test -n "$(COLOR)" || { echo "usage: make switch-color COLOR=blue|green [ENV=...]" >&2; exit 2; }
+	ansible-playbook -i $(INVENTORY) $(CONNECT) rollback.yml -e bluegreen_switch_to=$(COLOR) $(ARGS)

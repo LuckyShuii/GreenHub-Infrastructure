@@ -66,10 +66,15 @@ VPS — without it Ansible would helpfully decrypt them in transit and write the
 ## Least privilege
 
 The daemon runs as `deploy`: a nologin, non-human account declared in
-`group_vars/all/users.yml`, with **no sudo at all**. It can deploy because everything it
+`group_vars/all/users.yml`, with **no general sudo**. It can deploy because everything it
 rewrites under `/opt/greener` is owned by it and because it reaches docker through its group
 membership — not because it can become root. Its registry credentials come from the login the
 `docker` role performs for that same account.
+
+The one exception is blue-green (`bluegreen_enabled`). There the caddy role grants `deploy`
+sudo on **one** root-owned script, `greener-switch-color`, and nothing else. The traffic switch
+rewrites a file in `/etc/caddy` and reloads Caddy, and that cannot be done unprivileged. The
+script validates every argument itself.
 
 The daemon listens on `127.0.0.1` only. Caddy is the sole host-facing service, as everywhere
 else here.
@@ -105,7 +110,12 @@ deploy — same three guards as the Grafana annotation.
 
 ## Rolling back
 
-Not automated in this version. Pin the previous tag from the control host:
+**With blue-green on:** `make rollback ENV=<env>` sends the traffic back to the previous color
+in one Caddy reload, and brings that color back up first if it has already been stopped. A
+deploy that fails its smoke test never reaches the traffic in the first place. See
+`docs/blue-green.md`.
+
+**Single stack:** not automated. Pin the previous tag from the control host:
 
 ```bash
 ansible-playbook -i inventories/production/hosts.yml site.yml --tags app_stack \

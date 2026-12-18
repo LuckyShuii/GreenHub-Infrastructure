@@ -60,6 +60,21 @@
     group: root
     mode: "0755"
 
+# Blue-green: the snippet the Caddyfile imports must exist before the Caddyfile is
+# validated. Created ONCE, on the initial color, and never rewritten here (force: false):
+# from then on it is greener-switch-color's, and a replay must not move the traffic back.
+- name: Seed the blue-green upstream snippet
+  ansible.builtin.copy:
+    content: |
+      # Managed by greener-switch-color — do not edit. active-color: {{ caddy_bg_initial_color }}
+      reverse_proxy 127.0.0.1:{{ caddy_bg_colors[caddy_bg_initial_color] }}
+    dest: "{{ caddy_bg_active_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+    force: false
+  when: caddy_bg_enabled | bool
+
 # Validate before writing so a broken template never lands; reload fires only on a real
 # content change, keeping the second run at changed=0.
 - name: Deploy the Caddyfile
@@ -77,3 +92,6 @@
     name: caddy
     enabled: true
     state: started
+
+- name: Install or remove the blue-green switch
+  ansible.builtin.import_tasks: bluegreen.yml

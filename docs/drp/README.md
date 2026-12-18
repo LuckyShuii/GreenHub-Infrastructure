@@ -259,7 +259,10 @@ Le VPS tourne, mais la base contient des données fausses ou manquantes : migrat
 `DELETE` sans `WHERE`, bug applicatif…
 
 1. **Couper les écritures** pour que les dégâts ne s'étendent pas :
-   `cd /opt/greener && sudo docker compose stop gateway backend`.
+   `cd /opt/greener && sudo docker compose stop gateway backend`. En blue-green
+   ([`docs/blue-green.md`](../blue-green.md)), ces services sont dans le dossier de la couleur
+   live (`greener-switch-color status`) : `cd /opt/greener/<couleur>` ; arrêter aussi l'autre
+   couleur si elle tourne encore.
 2. **Faire un dump de l'état actuel avant toute chose** : `sudo systemctl start
    greener-db-backup`. On ne restaure jamais par-dessus la seule copie de l'état présent.
 3. **Dater le début de la corruption** (logs Loki, déploiement suspect dans Discord). Choisir le
@@ -385,3 +388,4 @@ Le test de restauration mensuel des dumps est un sujet à part (SCRUM-80).
 | Date | Changement | Par |
 |---|---|---|
 | 2026-12-18 | Première version (SCRUM-81), non testée faute de VPS | `LBT` |
+| 2026-12-18 | Renvoi vers le blue-green (SCRUM-101) pour l'arrêt des écritures (§6.2) | `LBT` |

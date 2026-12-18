@@ -1,0 +1,32 @@
+---
+# Blue-green traffic switch (SCRUM-103 / SCRUM-104): the script that moves the traffic, and
+# the one sudo right the deploy account gets to run it. Both follow caddy_bg_enabled, so
+# turning blue-green off and replaying takes them away again.
+
+- name: Install the color switch script
+  ansible.builtin.template:
+    src: greener-switch-color.sh.j2
+    dest: "{{ caddy_bg_switch_script }}"
+    owner: root
+    group: root
+    mode: "0755"
+  when: caddy_bg_enabled | bool
+
+- name: Remove the color switch script
+  ansible.builtin.file:
+    path: "{{ caddy_bg_switch_script }}"
+    state: absent
+  when: not (caddy_bg_enabled | bool)
+
+# The deploy account has no sudo at all otherwise. This is the narrowest grant that lets
+# an unattended deploy move the traffic: ONE root-owned, not-writable-by-it script, which
+# validates every argument itself.
+- name: Let the deploy account run the color switch
+  community.general.sudoers:
+    name: greener-bluegreen-switch
+    user: "{{ caddy_bg_switch_user }}"
+    runas: root
+    commands: "{{ caddy_bg_switch_script }}"
+    nopassword: true
+    state: "{{ 'present' if (caddy_bg_enabled | bool) else 'absent' }}"
+    validation: required

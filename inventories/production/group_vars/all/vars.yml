@@ -14,3 +14,8 @@ caddy_acme_staging: false
 # "vpn.lucasboillot.fr" the day it does — and re-run `make vpn-profiles`, since the embedded
 # address changes every client profile.
 openvpn_remote_host: "51.255.169.129"
+
+# Blue-green deploys (SCRUM-101, docs/blue-green.md): two colors of the app side by side,
+# Caddy routing to one. Off until it has been exercised on a VPS — on a FRESH host it can be
+# switched on from the first deploy, on a running one read the migration note in the doc.
+# bluegreen_enabled: true

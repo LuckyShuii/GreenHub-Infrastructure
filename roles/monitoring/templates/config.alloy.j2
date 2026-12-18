@@ -29,10 +29,19 @@ discovery.relabel "app_containers" {
   // not ship their logs into the Loki those logs are about — Alloy reporting a push error
   // by pushing it is a loop. A keep rule stays correct the day somebody starts one more
   // unrelated container; enumerating what to exclude would not.
+  // The optional -blue / -green suffix is the blue-green layout (SCRUM-102): the colored
+  // half of the stack runs as two more projects of the same application.
   rule {
     source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
-    regex         = "{{ monitoring_app_compose_project }}"
+    regex         = "{{ monitoring_app_compose_project }}(-(blue|green))?"
     action        = "keep"
+  }
+
+  // ...and which color a line came from, as its own label. Absent outside blue-green.
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    regex         = "{{ monitoring_app_compose_project }}-(blue|green)"
+    target_label  = "color"
   }
 
   // The compose service name IS the service label: backend, ai, postgres, qdrant, gateway.
@@ -419,6 +428,25 @@ prometheus.relabel "infra" {
     source_labels = ["container_label_com_docker_compose_project"]
     regex         = "(.+)"
     target_label  = "project"
+  }
+
+  // Blue-green (SCRUM-102): the two colors run as projects {{ monitoring_app_compose_project }}-blue
+  // and -green. Folded back into project="{{ monitoring_app_compose_project }}", with the color
+  // as a label of its own, so that every alert rule, dashboard and deploy probe written against
+  // the single project keeps matching — none of them has to know blue-green exists. Order
+  // matters: the color is read before the project label is rewritten.
+  rule {
+    source_labels = ["project"]
+    regex         = "({{ monitoring_app_compose_project }})-(blue|green)"
+    target_label  = "color"
+    replacement   = "$2"
+  }
+
+  rule {
+    source_labels = ["project"]
+    regex         = "({{ monitoring_app_compose_project }})-(blue|green)"
+    target_label  = "project"
+    replacement   = "$1"
   }
 
   rule {

@@ -1,0 +1,75 @@
+{#- The three application services, shared by the single stack (docker-compose.prod.yml.j2)
+    and the blue-green colors (docker-compose.color.yml.j2), so each one has exactly ONE
+    definition. The including template sets, before the include:
+      app_svc_colored          true in a color project: postgres and qdrant live in another
+                               project there, so a depends_on on them would not resolve
+      app_svc_gateway_publish  host:port the gateway publishes on (loopback only)
+      app_svc_networks         network list per service
+      app_svc_ai_models_volume the HF cache volume key, as declared by the including file
+#}
+  gateway:
+    image: {{ app_stack_gateway_image }}
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: {{ app_stack_mem_limits.gateway }}
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      BACKEND_UPSTREAM: {{ app_stack_backend_upstream }}
+      AI_UPSTREAM: {{ app_stack_ai_upstream }}
+    volumes:
+      - {{ app_stack_gateway_dir }}:/etc/nginx/templates:ro
+    ports:
+      - "{{ app_svc_gateway_publish }}:80"
+    networks: {{ app_svc_networks.gateway | to_json }}
+
+  backend:
+    image: {{ app_stack_backend_image }}
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: {{ app_stack_mem_limits.backend }}
+{% if not app_svc_colored %}
+    depends_on:
+      postgres:
+        condition: service_healthy
+{% endif %}
+    env_file:
+      - {{ app_stack_env_file }}
+    expose:
+      - "8000"
+    networks: {{ app_svc_networks.backend | to_json }}
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health').status==200 else 1)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  ai:
+    image: {{ app_stack_ai_image }}
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: {{ app_stack_mem_limits.ai }}
+{% if not app_svc_colored %}
+    depends_on:
+      qdrant:
+        condition: service_healthy
+{% endif %}
+    env_file:
+      - {{ app_stack_env_file }}
+    expose:
+      - "{{ ai_port }}"
+    volumes:
+      - {{ app_svc_ai_models_volume }}:/root/.cache/huggingface
+      - {{ app_stack_ai_image_dir }}:{{ app_stack_ai_image_mount }}:ro
+      - {{ app_stack_ai_models_dir }}:{{ app_stack_ai_models_mount }}:ro
+    networks: {{ app_svc_networks.ai | to_json }}
+    # Stopgap TCP check until the AI service exposes /health. Its startup indexing runs
+    # inside the FastAPI lifespan, so the port stays closed until indexing is done.
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import socket,sys; s=socket.socket(); s.settimeout(3); sys.exit(s.connect_ex(('127.0.0.1', {{ ai_port }})))\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: {{ app_stack_ai_start_period }}

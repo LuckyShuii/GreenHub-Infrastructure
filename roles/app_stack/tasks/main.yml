@@ -1,14 +1,20 @@
 ---
 # Requires the docker role (engine + compose + SDK) and backend role (.env) to run first.
 
+# Blue-green: which color is live, which one this run renders, and whose recorded tags it
+# starts from. A single-stack run skips it and reads app_stack_state_file as it always has.
+- name: Resolve the blue-green colors
+  ansible.builtin.include_tasks: bluegreen_resolve.yml
+  when: app_stack_blue_green | bool
+
 - name: Check whether this host has a recorded deployment
   ansible.builtin.stat:
-    path: "{{ app_stack_state_file }}"
+    path: "{{ app_stack_state_read_file | default(app_stack_state_file) }}"
   register: app_stack_state
 
 - name: Read the image tags this host is running
   ansible.builtin.slurp:
-    src: "{{ app_stack_state_file }}"
+    src: "{{ app_stack_state_read_file | default(app_stack_state_file) }}"
   register: app_stack_state_raw
   when: app_stack_state.stat.exists
 
@@ -95,6 +101,7 @@
     owner: "{{ app_stack_owner }}"
     group: "{{ app_stack_group }}"
     mode: "0644"
+  when: not (app_stack_blue_green | bool)
 
 # Compose runs as the connection user, so the credentials must sit in THAT user's docker
 # config: root on a provisioning run, `deploy` on a local deploy run. Logging in here
@@ -116,7 +123,9 @@
     state: present
     wait: "{{ app_stack_wait | bool }}"
     wait_timeout: "{{ app_stack_wait_timeout | int }}"
-  when: app_stack_enabled | bool
+  when:
+    - app_stack_enabled | bool
+    - not (app_stack_blue_green | bool)
 
 # Only after the bring-up succeeded, so a failed deploy leaves the previous tags recorded
 # and the next run does not believe a broken image is live.
@@ -127,4 +136,11 @@
     owner: "{{ app_stack_owner }}"
     group: "{{ app_stack_group }}"
     mode: "0644"
-  when: app_stack_enabled | bool
+  when:
+    - app_stack_enabled | bool
+    - not (app_stack_blue_green | bool)
+
+# Blue-green: the shared project (postgres, qdrant) plus ONE color's project.
+- name: Bring up the shared services and the target color
+  ansible.builtin.include_tasks: bluegreen.yml
+  when: app_stack_blue_green | bool

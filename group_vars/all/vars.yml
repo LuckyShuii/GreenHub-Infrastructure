@@ -113,3 +113,27 @@ qdrant_host: "qdrant"
 qdrant_port: 6333
 # Le sien, pas celui du service AI : Qdrant logge chaque requête en INFO.
 qdrant_log_level: "WARN"
+
+# --- Blue-green (SCRUM-101) -----------------------------------------------------------------
+# Shared constants: app_stack (runs the two colors), caddy (routes to one of them, owns the
+# switch) and the deploy/rollback playbooks must all give the same answers. Whether
+# blue-green is ON is deliberately NOT here: this layer outranks the inventory, so the switch
+# `bluegreen_enabled: true` goes in inventories/<env>/group_vars/all/vars.yml, and every role
+# defaults it to off. See docs/blue-green.md.
+#
+# One loopback port per color for its gateway. Distinct from the single-stack 8080, so the
+# migration run can bring the first color up while the old gateway still answers.
+bluegreen_colors:
+  blue: 8081
+  green: 8082
+# The upstream snippet Caddy imports. It is the ONE record of which color is live: written
+# only by the switch script, read by everything else.
+bluegreen_active_file: /etc/caddy/greener-upstream.caddy
+bluegreen_initial_color: blue
+# Compose projects are <prefix>-blue / <prefix>-green; the shared one stays <prefix>.
+bluegreen_project_prefix: greener
+bluegreen_app_dir: /opt/greener
+bluegreen_switch_script: /usr/local/bin/greener-switch-color
+# How long the previous color stays up after a switch: the window in which rolling back is
+# one Caddy reload instead of a cold start.
+bluegreen_grace: 10min
