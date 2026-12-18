@@ -15,24 +15,18 @@ x-logging: &logging
     max-file: "{{ app_stack_log_max_file }}"
 
 services:
-  gateway:
-    image: {{ app_stack_gateway_image }}
-    restart: unless-stopped
-    logging: *logging
-    mem_limit: {{ app_stack_mem_limits.gateway }}
-    depends_on:
-      backend:
-        condition: service_healthy
-    environment:
-      BACKEND_UPSTREAM: {{ app_stack_backend_upstream }}
-      AI_UPSTREAM: {{ app_stack_ai_upstream }}
-    volumes:
-      - {{ app_stack_gateway_dir }}:/etc/nginx/templates:ro
-    ports:
-      - "{{ app_stack_gateway_publish }}:80"
-    networks:
-      - greener_internal
+{% set app_svc_colored = false %}
+{% set app_svc_gateway_publish = app_stack_gateway_publish %}
+{% set app_svc_networks = {'gateway': ['greener_internal'], 'backend': ['greener_internal'],
+                           'ai': ['greener_internal']} %}
+{% set app_svc_ai_models_volume = app_stack_ai_models_volume %}
+{# Blue-green: this file keeps only the shared, stateful half (postgres, qdrant). The
+   application services move to one compose project per color, rendered from
+   docker-compose.color.yml.j2 into {{ app_stack_dir }}/<color>/. #}
+{% if not (app_stack_blue_green | bool) %}
+{% include '_app_services.yml.j2' %}
 
+{% endif %}
   postgres:
     image: {{ app_stack_postgres_image }}
     restart: unless-stopped
@@ -54,27 +48,6 @@ services:
       retries: 5
       start_period: 10s
 
-  backend:
-    image: {{ app_stack_backend_image }}
-    restart: unless-stopped
-    logging: *logging
-    mem_limit: {{ app_stack_mem_limits.backend }}
-    depends_on:
-      postgres:
-        condition: service_healthy
-    env_file:
-      - {{ app_stack_env_file }}
-    expose:
-      - "8000"
-    networks:
-      - greener_internal
-    healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health').status==200 else 1)\""]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 15s
-
   # Vector store backing the AI service. Internal only, like postgres.
   qdrant:
     image: {{ app_stack_qdrant_image }}
@@ -90,6 +63,9 @@ services:
       - {{ app_stack_qdrant_storage_volume }}:/qdrant/storage
     networks:
       - greener_internal
+{% if app_stack_blue_green | bool %}
+      - qdrant
+{% endif %}
     # The image ships neither curl nor wget, so the probe speaks HTTP over bash's /dev/tcp.
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/{{ qdrant_port }}; printf 'GET /healthz HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3; grep -q '200 OK' <&3"]
@@ -98,38 +74,23 @@ services:
       retries: 5
       start_period: 30s
 
-  ai:
-    image: {{ app_stack_ai_image }}
-    restart: unless-stopped
-    logging: *logging
-    mem_limit: {{ app_stack_mem_limits.ai }}
-    depends_on:
-      qdrant:
-        condition: service_healthy
-    env_file:
-      - {{ app_stack_env_file }}
-    expose:
-      - "{{ ai_port }}"
-    volumes:
-      - {{ app_stack_ai_models_volume }}:/root/.cache/huggingface
-      - {{ app_stack_ai_image_dir }}:{{ app_stack_ai_image_mount }}:ro
-      - {{ app_stack_ai_models_dir }}:{{ app_stack_ai_models_mount }}:ro
-    networks:
-      - greener_internal
-    # Stopgap TCP check until the AI service exposes /health. Its startup indexing runs
-    # inside the FastAPI lifespan, so the port stays closed until indexing is done.
-    healthcheck:
-      test: ["CMD-SHELL", "python -c \"import socket,sys; s=socket.socket(); s.settimeout(3); sys.exit(s.connect_ex(('127.0.0.1', {{ ai_port }})))\""]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      start_period: {{ app_stack_ai_start_period }}
-
 volumes:
   {{ app_stack_pg_data_volume }}:
+{% if not (app_stack_blue_green | bool) %}
   {{ app_stack_ai_models_volume }}:
+{% endif %}
   {{ app_stack_qdrant_storage_volume }}:
 
 networks:
+  # Its Docker name, greener_greener_internal, is what the monitoring role's postgres exporter
+  # joins (monitoring_app_network) — keep the key, and keep postgres on it, in both modes.
   greener_internal:
     driver: bridge
+{% if app_stack_blue_green | bool %}
+  # Blue-green only. qdrant gets a network of its own, joined by the AI of each color and by
+  # nothing else. Putting the AIs on greener_internal instead would let both backends see
+  # both AIs under the same name `ai`, and Docker's DNS would answer with either color's.
+  qdrant:
+    name: {{ app_stack_bg_qdrant_network }}
+    driver: bridge
+{% endif %}

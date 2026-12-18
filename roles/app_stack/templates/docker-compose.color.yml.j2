@@ -1,0 +1,45 @@
+# {{ ansible_managed }} — rendered by the app_stack role, do not edit on the host.
+# Blue-green color "{{ app_stack_bg_color }}" (SCRUM-102): the application half of the stack —
+# gateway, backend, ai — as its own compose project. postgres and qdrant are NOT here: they
+# live once, in the shared project ({{ app_stack_compose_file }}), and both colors use them.
+#
+# Which color receives traffic is decided by Caddy alone (roles/caddy, greener-switch-color).
+# This file never says whether it is live: a color that is up but not routed gets nothing.
+
+# Pinned rather than derived from the directory, so `docker compose -p {{ app_stack_bg_project }}`
+# finds it from anywhere — the switch script tears an old color down that way.
+name: {{ app_stack_bg_project }}
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "{{ app_stack_log_max_size }}"
+    max-file: "{{ app_stack_log_max_file }}"
+
+services:
+{% set app_svc_colored = true %}
+{% set app_svc_gateway_publish = '127.0.0.1:' ~ app_stack_bg_colors[app_stack_bg_color] %}
+{#  The color's own network carries gateway -> backend / ai, so each gateway only ever
+    resolves ITS backend and ITS ai. Only the services that need a shared one join it:
+    backend -> postgres on greener_internal, ai -> qdrant on its dedicated network. #}
+{% set app_svc_networks = {'gateway': ['internal'], 'backend': ['internal', 'shared_db'],
+                           'ai': ['internal', 'shared_qdrant']} %}
+{% set app_svc_ai_models_volume = 'ai_models' %}
+{% include '_app_services.yml.j2' %}
+
+volumes:
+  # The HuggingFace cache, shared by both colors and with the single-stack layout (same
+  # Docker name), so switching modes or colors never re-downloads anything.
+  ai_models:
+    name: {{ app_stack_bg_ai_models_volume }}
+
+networks:
+  internal:
+    driver: bridge
+  # Both created by the shared project, never by a color — hence external.
+  shared_db:
+    name: {{ app_stack_bg_db_network }}
+    external: true
+  shared_qdrant:
+    name: {{ app_stack_bg_qdrant_network }}
+    external: true

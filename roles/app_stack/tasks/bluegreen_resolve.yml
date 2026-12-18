@@ -1,0 +1,57 @@
+---
+# Blue-green (SCRUM-102): which color is live, which one this run targets.
+#
+# The live color is read from the one place that decides it: the upstream file Caddy imports
+# (roles/caddy, written only by greener-switch-color). No second state file that could drift
+# from what Caddy actually routes to.
+
+- name: Read the upstream file Caddy routes with
+  ansible.builtin.slurp:
+    src: "{{ app_stack_bg_active_file }}"
+  register: app_stack_bg_active_raw
+  # Absent on a host Caddy has not provisioned yet (or in a dry run of a fresh one): the
+  # initial color is then, by definition, the live one.
+  failed_when: false
+
+- name: Resolve the live color
+  ansible.builtin.set_fact:
+    app_stack_bg_active: >-
+      {{ (app_stack_bg_active_raw.content | default('') | b64decode
+          | regex_search('active-color: *([a-z]+)', '\1')
+          | default([app_stack_bg_initial_color], true)) | first }}
+
+- name: Resolve the color this run renders
+  ansible.builtin.set_fact:
+    app_stack_bg_color: "{{ app_stack_bg_target | default('', true) or app_stack_bg_active }}"
+
+- name: Check both colors are known
+  ansible.builtin.assert:
+    that:
+      - app_stack_bg_active in app_stack_bg_colors
+      - app_stack_bg_color in app_stack_bg_colors
+    fail_msg: >-
+      Colors must be one of {{ app_stack_bg_colors | list | join(', ') }}; got live
+      '{{ app_stack_bg_active }}' and target '{{ app_stack_bg_color }}'.
+    quiet: true
+
+- name: Derive the color's project, directory and state file
+  ansible.builtin.set_fact:
+    app_stack_bg_project: "{{ app_stack_bg_project_prefix }}-{{ app_stack_bg_color }}"
+    app_stack_bg_dir: "{{ app_stack_dir }}/{{ app_stack_bg_color }}"
+    app_stack_bg_state_file: "{{ app_stack_dir }}/{{ app_stack_bg_color }}/deployed-versions.yml"
+
+# Whose tags to START FROM: the LIVE color's, never the target's. Deploying a new backend
+# into the idle color must carry the AI tag that is serving right now — the idle color's own
+# record is whatever it ran one deploy ago, and reusing it would quietly roll the AI back.
+# Before the live color has a record of its own (the first run after switching blue-green
+# on), the single-stack file still says what is running.
+- name: Check whether the live color has a recorded deployment
+  ansible.builtin.stat:
+    path: "{{ app_stack_dir }}/{{ app_stack_bg_active }}/deployed-versions.yml"
+  register: app_stack_bg_active_state
+
+- name: Pick the record the image tags start from
+  ansible.builtin.set_fact:
+    app_stack_state_read_file: >-
+      {{ app_stack_bg_active_state.stat.path
+         if app_stack_bg_active_state.stat.exists else app_stack_state_file }}

@@ -21,7 +21,17 @@ trap 'rm -f "$tmp"' EXIT
 			name="${name#/}"
 			[ -n "$service" ] || service="$name"
 			[ "$status" = healthy ] && value=1 || value=0
-			echo "greener_container_health{project=\"${project}\",service=\"${service}\",name=\"${name}\"} ${value}"
+			# Blue-green (SCRUM-102): <app>-blue and <app>-green are one application. Same
+			# folding as the cAdvisor series in Alloy, so the rules keyed on the bare
+			# project keep matching and the color stays visible as its own label.
+			color_label=""
+			case "$project" in
+				*-blue | *-green)
+					color_label=",color=\"${project##*-}\""
+					project="${project%-*}"
+					;;
+			esac
+			echo "greener_container_health{project=\"${project}\",service=\"${service}\",name=\"${name}\"${color_label}} ${value}"
 		done
 
 	# Freshness, so a collector that died cannot leave the rules reading a frozen file.

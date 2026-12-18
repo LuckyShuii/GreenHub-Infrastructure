@@ -212,6 +212,44 @@ gateway's point of view — check the `ai` logs after the first deploy.
 (torch + tensorflow + the embedding model) and its image weighs ~3.6 GB; the whole stack sits
 around 2.8 GB. A 2 GB VPS cannot run this, and 4 GB leaves little headroom.
 
+## Blue-green (SCRUM-102)
+
+Off by default; `bluegreen_enabled: true` in the env's inventory turns it on. The stack then
+splits into three compose projects:
+
+| Project | Where | Holds |
+|---|---|---|
+| `greener` (shared) | `/opt/greener/docker-compose.yml` | postgres, qdrant — once, used by both colors |
+| `greener-blue` | `/opt/greener/blue/docker-compose.yml` | gateway (`127.0.0.1:8081`), backend, ai |
+| `greener-green` | `/opt/greener/green/docker-compose.yml` | gateway (`127.0.0.1:8082`), backend, ai |
+
+The three application services have a single definition, `templates/_app_services.yml.j2`,
+included by both the single-stack template and the color template.
+
+Networks are what keep the colors apart:
+
+- each color has **its own** network for gateway → backend / ai, so a gateway only ever
+  resolves its own color;
+- backend joins `greener_greener_internal` (postgres), and nothing else of the color does;
+- ai joins `greener_qdrant` (qdrant), and nothing else does. On a single shared network, both
+  backends would see both AIs under the name `ai`, and Docker's DNS would pick either.
+
+`greener_greener_internal` keeps its single-stack name on purpose: the monitoring role's
+postgres exporter is attached to it.
+
+A run renders and brings up **one** color, `app_stack_bg_target`, which defaults to the
+**live** one. A provisioning replay therefore refreshes what is serving and never touches the
+idle color or the traffic. The live color is read from Caddy's upstream file
+(`bluegreen_active_file`), the only record of it. The image tags a run starts from are the
+**live** color's (`/opt/greener/<color>/deployed-versions.yml`), so deploying a backend
+into the idle color carries the AI tag that is serving now. `deployed-versions.yml` at the
+root keeps answering "what is serving", and follows the live color.
+
+Monitoring folds `greener-blue` and `greener-green` back into `project="greener"` with a
+`color` label (Alloy and the health collector), so no alert or dashboard had to change.
+
+Deploy, switch and rollback: `docs/blue-green.md`.
+
 ## Local dev
 
 For a build-from-source stack, use `docker-compose.dev.yml` at the repo root

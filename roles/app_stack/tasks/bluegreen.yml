@@ -1,0 +1,92 @@
+---
+# Blue-green (SCRUM-102): the shared project (postgres + qdrant) and ONE color.
+#
+# Never touches the traffic: whichever color this brings up, Caddy keeps routing where it
+# did. Moving the traffic is greener-switch-color's job, and only after a smoke test
+# (deploy.yml) or an explicit operator command.
+
+- name: Ensure the color directory exists
+  ansible.builtin.file:
+    path: "{{ app_stack_bg_dir }}"
+    state: directory
+    owner: "{{ app_stack_owner }}"
+    group: "{{ app_stack_group }}"
+    mode: "0755"
+
+- name: Render the shared compose file (postgres, qdrant)
+  ansible.builtin.template:
+    src: docker-compose.prod.yml.j2
+    dest: "{{ app_stack_compose_file }}"
+    owner: "{{ app_stack_owner }}"
+    group: "{{ app_stack_group }}"
+    mode: "0644"
+
+- name: Render the compose file of the target color
+  ansible.builtin.template:
+    src: docker-compose.color.yml.j2
+    dest: "{{ app_stack_bg_dir }}/docker-compose.yml"
+    owner: "{{ app_stack_owner }}"
+    group: "{{ app_stack_group }}"
+    mode: "0644"
+
+# First, because the color joins the shared networks as external: they must exist.
+# No remove_orphans here — see the last task.
+- name: Bring up the shared services
+  community.docker.docker_compose_v2:
+    project_src: "{{ app_stack_dir }}"
+    files:
+      - docker-compose.yml
+    pull: always
+    state: present
+  when: app_stack_enabled | bool
+
+- name: Pull and bring up the target color
+  community.docker.docker_compose_v2:
+    project_src: "{{ app_stack_bg_dir }}"
+    files:
+      - docker-compose.yml
+    pull: always
+    state: present
+    wait: "{{ app_stack_wait | bool }}"
+    wait_timeout: "{{ app_stack_bg_wait_timeout | int }}"
+  when: app_stack_enabled | bool
+
+# The single-stack layout's gateway, backend and ai become orphans of the shared project the
+# first time blue-green is switched on. Removed only now, once the color is up, so that on
+# that migration run the window without a backend lasts as little as it can. A no-op on every
+# later run.
+- name: Remove what the shared project no longer defines
+  community.docker.docker_compose_v2:
+    project_src: "{{ app_stack_dir }}"
+    files:
+      - docker-compose.yml
+    state: present
+    remove_orphans: true
+  when: app_stack_enabled | bool
+
+# The color's own record, written only after its bring-up succeeded.
+- name: Record the image tags of the target color
+  ansible.builtin.copy:
+    content: >-
+      {{ {'backend': app_stack_backend_tag, 'ai': app_stack_ai_tag,
+          'color': app_stack_bg_color} | to_nice_yaml }}
+    dest: "{{ app_stack_bg_state_file }}"
+    owner: "{{ app_stack_owner }}"
+    group: "{{ app_stack_group }}"
+    mode: "0644"
+  when: app_stack_enabled | bool
+
+# deployed-versions.yml keeps answering "what is serving right now", so it follows the LIVE
+# color only. A deploy into the idle color updates it after the switch (deploy.yml).
+- name: Record the tags now serving
+  ansible.builtin.copy:
+    content: >-
+      {{ {'backend': app_stack_backend_tag, 'ai': app_stack_ai_tag,
+          'color': app_stack_bg_color} | to_nice_yaml }}
+    dest: "{{ app_stack_state_file }}"
+    owner: "{{ app_stack_owner }}"
+    group: "{{ app_stack_group }}"
+    mode: "0644"
+  when:
+    - app_stack_enabled | bool
+    - app_stack_bg_color == app_stack_bg_active

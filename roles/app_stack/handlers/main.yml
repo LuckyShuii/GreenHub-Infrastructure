@@ -1,8 +1,13 @@
 ---
 # Gateway config is bind-mounted, so a change needs an explicit restart to reload nginx.
+# Blue-green: the gateway of the color this run rendered — in a provisioning replay, the
+# live one. Both colors read the same template directory, so the idle color picks the change
+# up when it is next brought up.
 - name: Restart gateway
   community.docker.docker_compose_v2:
-    project_src: "{{ app_stack_dir }}"
+    project_src: >-
+      {{ (app_stack_dir ~ '/' ~ app_stack_bg_color)
+         if (app_stack_blue_green | bool) else app_stack_dir }}
     files:
       - docker-compose.yml
     services:
