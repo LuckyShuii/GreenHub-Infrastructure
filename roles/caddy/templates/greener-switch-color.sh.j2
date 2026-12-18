@@ -1,0 +1,261 @@
+#!/usr/bin/env bash
+# {{ ansible_managed }} — installed by the caddy role (SCRUM-103 / SCRUM-104).
+#
+# Moves the GREENER app traffic from one blue-green color to the other, in ONE Caddy
+# operation: rewrite the upstream snippet the Caddyfile imports, validate, hot-reload.
+# A reload swaps the config without dropping a connection, so neither a switch nor a
+# rollback costs a request.
+#
+#   greener-switch-color status                       which color is live, how each answers
+#   greener-switch-color <blue|green> [options]       send the traffic to that color
+#   greener-switch-color rollback [options]           send it back to the other color
+#   greener-switch-color teardown <blue|green>        stop a color (refused if it is live)
+#   greener-switch-color hold <blue|green>            cancel a color's pending teardown
+#
+# Options of a switch / rollback:
+#   --start        bring the target color up first if it is down (rollback after the grace)
+#   --force        skip the health check of the target (it is the operator's call then)
+#   --no-teardown  keep the previous color up instead of stopping it after the grace delay
+#
+# The snippet is the ONE record of which color is live: app_stack and the deploy playbook
+# read it, nothing else writes it. Everything except `status` needs root — the deploy
+# account reaches this script, and only this script, through a sudoers rule.
+set -euo pipefail
+
+readonly ACTIVE_FILE="{{ caddy_bg_active_file }}"
+readonly CADDYFILE="{{ caddy_caddyfile_path }}"
+readonly APP_DIR="{{ caddy_bg_app_dir }}"
+readonly PROJECT_PREFIX="{{ caddy_bg_project_prefix }}"
+readonly GRACE="{{ caddy_bg_grace }}"
+readonly HEALTH_PATH="{{ caddy_bg_health_path }}"
+readonly HEALTH_TRIES={{ caddy_bg_health_tries }}
+readonly START_TIMEOUT={{ caddy_bg_start_timeout }}
+readonly LOCK_FILE=/run/lock/greener-switch-color.lock
+readonly COLORS="{{ caddy_bg_colors | list | sort | join(' ') }}"
+
+# The loopback port of each color's gateway; empty for anything that is not a color.
+port_of() {
+	case "${1:-}" in
+{% for color, port in caddy_bg_colors.items() %}
+		{{ color }}) echo {{ port }} ;;
+{% endfor %}
+		*) echo "" ;;
+	esac
+}
+
+log() {
+	echo "$*"
+	logger -t greener-switch-color -- "$*" 2>/dev/null || true
+}
+
+die() {
+	echo "greener-switch-color: $*" >&2
+	logger -t greener-switch-color -p user.err -- "$*" 2>/dev/null || true
+	exit 1
+}
+
+usage() {
+	cat >&2 <<-'EOF'
+		usage: greener-switch-color status
+		       greener-switch-color <blue|green> [--start] [--force] [--no-teardown]
+		       greener-switch-color rollback [--start] [--force] [--no-teardown]
+		       greener-switch-color teardown <blue|green>
+		       greener-switch-color hold <blue|green>
+	EOF
+	exit 2
+}
+
+is_color() { [[ -n "$(port_of "${1:-}")" ]]; }
+
+live_color() {
+	[[ -r "$ACTIVE_FILE" ]] || die "no ${ACTIVE_FILE}: is blue-green enabled on this host?"
+	local color
+	color=$(sed -n 's/.*active-color: *\([a-z]*\).*/\1/p' "$ACTIVE_FILE" | head -n 1)
+	is_color "$color" || die "${ACTIVE_FILE} names no known color"
+	echo "$color"
+}
+
+other_color() {
+	local c
+	for c in $COLORS; do
+		[[ "$c" != "$1" ]] && { echo "$c"; return; }
+	done
+}
+
+healthy() {
+	curl -fsS --max-time 5 -o /dev/null "http://127.0.0.1:$(port_of "$1")${HEALTH_PATH}"
+}
+
+wait_healthy() {
+	local i
+	for ((i = 1; i <= HEALTH_TRIES; i++)); do
+		healthy "$1" && return 0
+		((i < HEALTH_TRIES)) && sleep 2
+	done
+	return 1
+}
+
+teardown_unit() { echo "greener-bg-teardown-$1"; }
+
+# A scheduled teardown is a transient timer: stopping it is how a color is kept alive.
+cancel_teardown() {
+	local unit
+	unit=$(teardown_unit "$1")
+	if systemctl is-active --quiet "${unit}.timer"; then
+		log "cancelling the pending teardown of $1"
+	fi
+	systemctl stop "${unit}.timer" "${unit}.service" 2>/dev/null || true
+	systemctl reset-failed "${unit}.timer" "${unit}.service" 2>/dev/null || true
+}
+
+schedule_teardown() {
+	local unit
+	unit=$(teardown_unit "$1")
+	cancel_teardown "$1"
+	# Through this script rather than a bare `docker compose down`: when the timer fires it
+	# re-checks that the color is still not live, so a switch back in the meantime that
+	# forgot to cancel can never take the live color down.
+	systemd-run --quiet --unit="$unit" --on-active="$GRACE" \
+		--timer-property=AccuracySec=1s \
+		--description="GREENER blue-green: stop the ${1} color" \
+		"$(readlink -f "$0")" teardown "$1"
+	log "$1 stays up for ${GRACE} as a rollback target, then stops (unit ${unit})"
+}
+
+start_color() {
+	local file="${APP_DIR}/$1/docker-compose.yml"
+	[[ -r "$file" ]] || die "$1 has never been deployed here (no ${file})"
+	log "starting $1 (up to ${START_TIMEOUT}s: a cold AI indexes before it serves)"
+	docker compose -f "$file" up -d --wait --wait-timeout "$START_TIMEOUT" \
+		|| die "$1 did not come up healthy; the traffic was not moved"
+}
+
+# Atomic in both directions: the new snippet lands with a rename, and any failure before
+# the reload has gone through puts the previous one back and reloads that.
+write_upstream() {
+	local color="$1" tmp backup
+	tmp=$(mktemp "${ACTIVE_FILE}.XXXXXX")
+	backup=$(mktemp "${ACTIVE_FILE}.prev.XXXXXX")
+	cp -p "$ACTIVE_FILE" "$backup"
+	cat >"$tmp" <<-EOF
+		# Managed by greener-switch-color — do not edit. active-color: ${color}
+		reverse_proxy 127.0.0.1:$(port_of "$color")
+	EOF
+	chmod 0644 "$tmp"
+	mv -f "$tmp" "$ACTIVE_FILE"
+
+	if ! caddy validate --adapter caddyfile --config "$CADDYFILE" >/dev/null 2>&1 \
+		|| ! systemctl reload caddy; then
+		mv -f "$backup" "$ACTIVE_FILE"
+		systemctl reload caddy || true
+		die "Caddy refused the switch to ${color}; the previous upstream is back in place"
+	fi
+	rm -f "$backup"
+}
+
+cmd_status() {
+	local live c state
+	live=$(live_color)
+	echo "live color: ${live} (127.0.0.1:$(port_of "$live"))"
+	for c in $COLORS; do
+		if healthy "$c" 2>/dev/null; then state=healthy; else state="not answering"; fi
+		if systemctl is-active --quiet "$(teardown_unit "$c").timer" 2>/dev/null; then
+			state+=", teardown scheduled"
+		fi
+		printf '  %-6s :%s  %s%s\n' "$c" "$(port_of "$c")" "$state" "$([[ $c == "$live" ]] && echo '  <- live')"
+	done
+}
+
+cmd_switch() {
+	local target="$1" start="$2" force="$3" teardown="$4" prev
+	prev=$(live_color)
+
+	if [[ "$target" == "$prev" ]]; then
+		cancel_teardown "$target"
+		log "${target} is already live; nothing to switch"
+		return 0
+	fi
+
+	# First, so the grace timer of a rollback target cannot fire while we wait on it.
+	cancel_teardown "$target"
+
+	if [[ "$start" == yes ]] && ! healthy "$target" 2>/dev/null; then
+		start_color "$target"
+	fi
+
+	if [[ "$force" == yes ]]; then
+		log "health check of ${target} SKIPPED (--force)"
+	elif ! wait_healthy "$target"; then
+		die "${target} does not answer on 127.0.0.1:$(port_of "$target")${HEALTH_PATH}; the traffic stays on ${prev}$([[ $start == no ]] && echo ' (if it is stopped, retry with --start)')"
+	fi
+
+	write_upstream "$target"
+	log "traffic switched: ${prev} -> ${target}"
+
+	if [[ "$teardown" == yes ]]; then
+		schedule_teardown "$prev"
+	else
+		log "${prev} left up (--no-teardown)"
+	fi
+}
+
+cmd_teardown() {
+	local color="$1"
+	if [[ "$(live_color)" == "$color" ]]; then
+		log "${color} is live again; teardown skipped"
+		return 0
+	fi
+	docker compose -p "${PROJECT_PREFIX}-${color}" down
+	log "${color} stopped"
+}
+
+main() {
+	local cmd="${1:-}"
+	[[ -n "$cmd" ]] || usage
+	shift
+
+	if [[ "$cmd" == status ]]; then
+		[[ $# -eq 0 ]] || usage
+		cmd_status
+		return
+	fi
+
+	[[ $EUID -eq 0 ]] || die "must run as root (sudo $0 ...)"
+
+	# One switch at a time: a deploy and an operator's rollback must not interleave their
+	# writes of the snippet. Held until the process exits.
+	exec 9>"$LOCK_FILE"
+	flock -w 60 9 || die "another switch still holds ${LOCK_FILE}"
+
+	if [[ "$cmd" == teardown || "$cmd" == hold ]]; then
+		if [[ $# -ne 1 ]] || ! is_color "$1"; then usage; fi
+		# hold: a deploy is about to rebuild this color. If it is still in the grace period
+		# of the previous switch, its timer would otherwise stop it halfway through.
+		if [[ "$cmd" == hold ]]; then cancel_teardown "$1"; else cmd_teardown "$1"; fi
+		return
+	fi
+
+	local target
+	if [[ "$cmd" == rollback ]]; then
+		target=$(other_color "$(live_color)")
+	elif is_color "$cmd"; then
+		target="$cmd"
+	else
+		usage
+	fi
+
+	local start=no force=no teardown=yes
+	while [[ $# -gt 0 ]]; do
+		case "$1" in
+			--start) start=yes ;;
+			--force) force=yes ;;
+			--no-teardown) teardown=no ;;
+			*) usage ;;
+		esac
+		shift
+	done
+
+	cmd_switch "$target" "$start" "$force" "$teardown"
+}
+
+main "$@"

@@ -95,7 +95,13 @@ greenhub.{{ caddy_domain }}, api.{{ caddy_domain }} {
 	# Inside a `handle` so it does not ALSO answer on /privacy: a bare reverse_proxy is its
 	# own route and would match every request, named matcher or not.
 	handle {
+{% if caddy_bg_enabled | bool %}
+		# Blue-green: the live color's gateway, from a snippet only greener-switch-color
+		# writes. Switching colors rewrites that one line and reloads — this file never changes.
+		import {{ caddy_bg_active_file }}
+{% else %}
 		reverse_proxy {{ caddy_backend_upstream }}
+{% endif %}
 	}
 
 	# Fallback: if the backend is down or not deployed yet, return a plain 200 instead of a

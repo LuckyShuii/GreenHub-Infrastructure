@@ -5,6 +5,10 @@
 # file keeps a single renderer.
 #
 #   ansible-playbook deploy.yml -e deploy_service=backend -e deploy_version=<sha>
+#
+# Blue-green (bluegreen_enabled, SCRUM-101): the new version goes into the IDLE color, never
+# into the one serving. The traffic moves only once that color passes its smoke test; if it
+# does not, the idle color is stopped and Caddy never changed. docs/blue-green.md.
 
 - name: Deploy one application service
   hosts: greener_vps
@@ -32,6 +36,16 @@
     # AI image on purpose: reclaiming it is the expected outcome here, not an anomaly. Past
     # 20 GB more than one generation had gone stale, which is worth a line in the journal.
     deploy_prune_warn_above_mib: 20480
+
+    # Blue-green. The target is computed below from Caddy's upstream snippet; app_stack only
+    # reads it in blue-green mode, and ignores it otherwise.
+    deploy_bg: "{{ bluegreen_enabled | default(false) | bool }}"
+    app_stack_bg_target: "{{ deploy_bg_target | default('') }}"
+    # The smoke test goes through the color's own gateway: /health/db proves gateway +
+    # backend + database in one request, / proves the gateway routes at all.
+    deploy_bg_smoke_paths: ["/health/db", "/"]
+    deploy_bg_smoke_retries: 10
+    deploy_bg_smoke_delay: 6
 
   pre_tasks:
     # The daemon already rejects a malformed request with a 403, but the playbook must not
@@ -98,13 +112,121 @@
         - discord_deploy_webhook | default('') | length > 0
         - deploy_discord_notice.status | default(0) not in [200, 204]
 
-  roles:
-    # Re-rendered first so an env var added to the vault reaches the containers with the
-    # same deploy, without waiting for a provisioning run.
-    - role: backend
-      tags: [backend]
-    - role: app_stack
-      tags: [app_stack]
+    # Read, not decided: the live color is whatever Caddy routes to right now, and the
+    # deploy goes into the other one.
+    - name: Read the live blue-green color
+      ansible.builtin.slurp:
+        src: "{{ bluegreen_active_file }}"
+      register: deploy_bg_active_raw
+      when: deploy_bg
+
+    - name: Pick the idle color as the deploy target
+      ansible.builtin.set_fact:
+        deploy_bg_live: "{{ deploy_bg_live_color }}"
+        deploy_bg_target: >-
+          {{ bluegreen_colors | list | reject('equalto', deploy_bg_live_color) | first }}
+      vars:
+        deploy_bg_live_color: >-
+          {{ (deploy_bg_active_raw.content | b64decode
+              | regex_search('active-color: *([a-z]+)', '\1') | default(['?'], true)) | first }}
+      when: deploy_bg
+
+    - name: Check the live color is a known one
+      ansible.builtin.assert:
+        that: deploy_bg_live in bluegreen_colors
+        fail_msg: "{{ bluegreen_active_file }} names no known color; refusing to deploy."
+        quiet: true
+      when: deploy_bg
+
+  tasks:
+    - name: Deploy, then (blue-green) smoke-test and switch
+      block:
+        # Re-rendered first so an env var added to the vault reaches the containers with the
+        # same deploy, without waiting for a provisioning run.
+        - name: Render the application environment
+          ansible.builtin.import_role:
+            name: backend
+          tags: [backend]
+
+        # The idle color may still be in the grace period of the previous switch, with a
+        # timer about to stop it. Cancelled before it is rebuilt, or the timer would stop it
+        # halfway through this deploy.
+        - name: Keep the target color from being torn down mid-deploy
+          ansible.builtin.command: sudo -n {{ bluegreen_switch_script }} hold {{ deploy_bg_target }}
+          changed_when: false
+          when: deploy_bg
+
+        - name: Mark the target color as touched
+          ansible.builtin.set_fact:
+            deploy_bg_touched: true
+          when: deploy_bg
+
+        - name: Bring the new version up
+          ansible.builtin.import_role:
+            name: app_stack
+          tags: [app_stack]
+
+        # Retried: compose's `--wait` returns on container health, and the first requests
+        # through a fresh gateway can still race its upstreams' DNS.
+        - name: Smoke-test the target color through its own gateway
+          ansible.builtin.uri:
+            url: "http://127.0.0.1:{{ bluegreen_colors[deploy_bg_target] }}{{ item }}"
+            status_code: 200
+            timeout: 10
+          register: deploy_bg_smoke
+          until: deploy_bg_smoke.status | default(0) == 200
+          retries: "{{ deploy_bg_smoke_retries }}"
+          delay: "{{ deploy_bg_smoke_delay }}"
+          loop: "{{ deploy_bg_smoke_paths }}"
+          when: deploy_bg
+
+        # The ONLY moment the traffic moves. The script re-checks /health/db itself, swaps
+        # Caddy's upstream in one reload, and schedules the old color's stop after the grace
+        # delay — leaving it up as the rollback target until then.
+        - name: Switch the traffic to the target color
+          ansible.builtin.command: sudo -n {{ bluegreen_switch_script }} {{ deploy_bg_target }}
+          register: deploy_bg_switch
+          changed_when: true
+          when: deploy_bg
+
+        - name: Report the switch
+          ansible.builtin.debug:
+            msg: "{{ deploy_bg_switch.stdout_lines }}"
+          when: deploy_bg
+
+        # deployed-versions.yml answers "what is serving": it follows the switch.
+        - name: Record the tags now serving
+          ansible.builtin.copy:
+            content: >-
+              {{ {'backend': app_stack_backend_tag, 'ai': app_stack_ai_tag,
+                  'color': deploy_bg_target} | to_nice_yaml }}
+            dest: "{{ app_stack_state_file }}"
+            owner: "{{ app_stack_owner }}"
+            group: "{{ app_stack_group }}"
+            mode: "0644"
+          when: deploy_bg
+
+      # SCRUM-104: a failed deploy never reaches the traffic. Caddy is only ever touched by
+      # the last step above, so anything failing before it leaves the live color serving
+      # untouched; the half-deployed idle color is simply stopped. Nothing to restore.
+      rescue:
+        - name: Stop the color that failed its deploy
+          ansible.builtin.command: docker compose -p {{ bluegreen_project_prefix }}-{{ deploy_bg_target }} down
+          changed_when: true
+          failed_when: false
+          when:
+            - deploy_bg
+            - deploy_bg_touched | default(false)
+            - deploy_bg_switch is not defined or deploy_bg_switch is skipped
+
+        - name: Fail the deploy
+          ansible.builtin.fail:
+            msg: >-
+              {{ 'Déploiement en échec : ' ~ (ansible_failed_task.name | default('?')) ~ ' — '
+                 ~ (ansible_failed_result.msg | default('voir la sortie ci-dessus')) }}
+              {{ ('Le trafic est resté sur ' ~ deploy_bg_live ~ ' ; ' ~ deploy_bg_target
+                  ~ ' a été arrêté.') if deploy_bg and (deploy_bg_switch is not defined
+                  or deploy_bg_switch is skipped) else '' }}
 
   post_tasks:
     # Moving a `*-latest` tag to the new image leaves the old one untagged, and the AI image
@@ -155,7 +277,9 @@
         body_format: json
         body:
           tags: ["deploy", "{{ deploy_service }}"]
-          text: "Déploiement {{ deploy_service }} — {{ deploy_version }}"
+          text: >-
+            Déploiement {{ deploy_service }} — {{ deploy_version }}{{
+            (' (couleur ' ~ deploy_bg_target ~ ')') if deploy_bg else '' }}
         status_code: 200
         timeout: 10
       register: deploy_annotation

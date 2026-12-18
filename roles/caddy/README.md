@@ -86,6 +86,34 @@ un-done, and a forgotten `false` cannot outlive the outage.
 A fresh host cannot install Caddy at all while the repo is down — that is the honest
 failure, not something this flag can paper over.
 
+## Blue-green traffic switch (SCRUM-103 / SCRUM-104)
+
+With `bluegreen_enabled: true` (in the env's inventory), the app vhost no longer proxies to
+`caddy_backend_upstream`. It `import`s `/etc/caddy/greener-upstream.caddy`, a one-line
+snippet naming the live color's gateway (`127.0.0.1:8081` for blue, `:8082` for green).
+
+- **The role seeds the snippet once**, on `bluegreen_initial_color`, with `force: false`. A
+  replay never rewrites it, so a provisioning run can never move the traffic back.
+- **`/usr/local/bin/greener-switch-color` is the only writer.** It health-checks the target
+  through its own gateway (`/health/db`), writes the snippet atomically, runs
+  `caddy validate` and then `systemctl reload caddy`. If either fails, the previous snippet
+  is put back. The reload is hot: no connection is dropped.
+- **The previous color stays up for `bluegreen_grace` (10 min)** as the rollback target, then
+  a transient systemd timer stops it. The timer re-checks first, so it never stops a color
+  that has gone live again.
+- **The deploy account gets exactly one sudo right:** this script. That is how the
+  unattended deploy (`deploy.yml`) switches after its smoke test.
+
+```bash
+greener-switch-color status               # live color, health of each, pending teardowns
+sudo greener-switch-color green           # switch (refused if green is not healthy)
+sudo greener-switch-color rollback        # back to the other color, in one reload
+sudo greener-switch-color rollback --start   # ...also after the grace, when it was stopped
+```
+
+From a workstation: `make rollback ENV=production`, `make switch-color COLOR=blue ENV=…`.
+The whole procedure is in `docs/blue-green.md`.
+
 ## Verify
 
 ```sh
