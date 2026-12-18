@@ -1,0 +1,59 @@
+---
+# Blue-green traffic operations from a workstation (SCRUM-104), through the same script the
+# deploy uses — one Caddy reload, no redeploy, no rebuild:
+#
+#   make bg-status ENV=production               which color is live, how each answers
+#   make rollback ENV=production                back to the other color
+#   make switch-color COLOR=blue ENV=production to a named color
+#
+# Started with --start: past the grace delay the previous color has been stopped, and it is
+# brought back up first (its images are still on disk; a cold AI start takes its time).
+# Without blue-green enabled there is nothing to switch, and the play says so and stops.
+
+- name: Blue-green traffic switch
+  hosts: greener_vps
+  become: true
+  gather_facts: false
+  vars:
+    # Empty = roll back to whichever color is not live; set it to force a given color.
+    bluegreen_switch_to: ""
+    bluegreen_status_only: false
+
+  tasks:
+    - name: Check blue-green is enabled on this environment
+      ansible.builtin.assert:
+        that: bluegreen_enabled | default(false) | bool
+        fail_msg: >-
+          Blue-green is not enabled for {{ env_name | default('this env') }}
+          (bluegreen_enabled); there is no other color to switch to.
+        quiet: true
+
+    - name: Check the requested color
+      ansible.builtin.assert:
+        that: bluegreen_switch_to in bluegreen_colors
+        fail_msg: "COLOR must be one of {{ bluegreen_colors | list | join(', ') }}."
+        quiet: true
+      when: bluegreen_switch_to | length > 0
+
+    - name: Read the state before
+      ansible.builtin.command: "{{ bluegreen_switch_script }} status"
+      register: bluegreen_before
+      changed_when: false
+
+    - name: Show the state before
+      ansible.builtin.debug:
+        msg: "{{ bluegreen_before.stdout_lines }}"
+
+    - name: Switch the traffic
+      ansible.builtin.command: >-
+        {{ bluegreen_switch_script }}
+        {{ bluegreen_switch_to if bluegreen_switch_to | length > 0 else 'rollback' }}
+        --start
+      register: bluegreen_switch
+      changed_when: "'traffic switched' in bluegreen_switch.stdout"
+      when: not (bluegreen_status_only | bool)
+
+    - name: Report the switch
+      ansible.builtin.debug:
+        msg: "{{ bluegreen_switch.stdout_lines }}"
+      when: not (bluegreen_status_only | bool)

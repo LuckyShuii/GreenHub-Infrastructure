@@ -10,7 +10,9 @@ ansible.cfg            # no default inventory, become on, pipelining, vault_pass
 requirements.yml       # pinned collections: community.general, ansible.posix, community.docker
 site.yml               # pure orchestrator: groups -> roles, in order (no inline tasks)
 deploy.yml             # recurring deploy of ONE service, run locally ON THE VPS by the CD webhook
-Makefile               # deps, lint, check, deploy, ping, vault-edit, vault-rekey, breakglass-password
+Makefile               # deps, lint, check, deploy, ping, vault-edit, vault-rekey, breakglass-password,
+                       # bg-status, rollback, switch-color
+rollback.yml           # blue-green: switch the traffic back (or to COLOR) from a workstation
 group_vars/all/
   vars.yml               # shared non-secret vars (all envs)
   users.yml              # declarative system accounts, shared across envs (PUBLIC keys in clear)
@@ -125,6 +127,22 @@ cat /opt/greener/deployed-versions.yml      # what is running right now
 The token lives in the env vault as `vault_deploy_webhook_token` and must be handed to the
 backend and AI repos as the `VPS_DEPLOY_KEY` GitHub secret. See `roles/webhook/README.md` for
 the full contract, the rollback procedure and the on-host layout.
+
+### Blue-green (`bluegreen_enabled`, off by default)
+
+Per environment, the app half of the stack (gateway, backend, ai) can run as two colors side
+by side over the one shared postgres/qdrant. A deploy goes into the idle color, is
+smoke-tested, and only then gets the traffic, in one hot `caddy reload`. The previous color
+stays up 10 min as the rollback target. A failed deploy never touches Caddy.
+
+```bash
+make bg-status ENV=production
+make rollback ENV=production                  # one reload back to the other color
+make switch-color COLOR=blue ENV=production
+```
+
+Everything, including the one-time migration of a running host and what is still to be
+tested on a VPS: [`docs/blue-green.md`](docs/blue-green.md).
 
 ### Local dev stack (no Ansible)
 
