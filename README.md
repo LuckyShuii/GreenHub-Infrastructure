@@ -10,7 +10,7 @@ ansible.cfg            # no default inventory, become on, pipelining, vault_pass
 requirements.yml       # pinned collections: community.general, ansible.posix, community.docker
 site.yml               # pure orchestrator: groups -> roles, in order (no inline tasks)
 deploy.yml             # recurring deploy of ONE service, run locally ON THE VPS by the CD webhook
-Makefile               # deps, lint, check, deploy, ping, vault-edit, vault-rekey
+Makefile               # deps, lint, check, deploy, ping, vault-edit, vault-rekey, breakglass-password
 group_vars/all/
   vars.yml               # shared non-secret vars (all envs)
   users.yml              # declarative system accounts, shared across envs (PUBLIC keys in clear)
@@ -21,7 +21,7 @@ inventories/
     group_vars/all/vault.yml     # ENCRYPTED (ansible-vault): the env secrets
     host_vars/
 roles/
-  common/                        # REAL: users, groups, sudoers, packages, timezone
+  common/                        # REAL: users, groups, sudoers, packages, timezone, break-glass
   backend/                       # REAL: renders /opt/greener/.env from vault secrets
   docker/                        # REAL: Docker Engine + compose plugin (official APT repo)
   app_stack/                     # REAL: renders + runs the app docker compose stack
@@ -202,6 +202,14 @@ The passphrase is never in the repo: `ansible.cfg` points at a gitignored
 make vault-edit ENV=production     # edit encrypted secrets
 make vault-rekey ENV=production    # rotate the passphrase
 ```
+
+## Disaster recovery (DRP)
+
+[`docs/drp/`](docs/drp/README.md) is the runbook: RTO/RPO targets, who does what, the recovery kit
+that must exist off the VPS, and the step-by-step for each scenario (VPS lost, data corrupted,
+admin access lost, disk full). The `breakglass` console account it relies on is deployed by
+the `common` role once its hash is in the env vault: `make breakglass-password ENV=<env>`
+asks for the password (or generates one) and writes only the hash.
 
 ## Governance
 

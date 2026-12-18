@@ -25,6 +25,10 @@ then manages sudo via `community.general.sudoers` (validated with `visudo`).
 - **Infra admins** (Lucas, Oriane, Houssem): `greener` + `sudo`.
 - **Devs** (Joan, Etienne, Emi, Max): `greener`, no sudo, **no docker group in prod**.
 - **`deploy`**: non-human CD account, `nologin` shell, scoped key.
+- **`breakglass`**: last-resort **console-only** login for the DRP (KVM / rescue). Not in
+  `users.yml`: password from the vault (`vault_breakglass_password_hash`), sudo behind that
+  password, refused by sshd (`DenyUsers` drop-in), no SSH key ever. Skipped with a warning
+  while the vault holds no hash. Procedure and password custody: `docs/drp/README.md` §4.
 
 ## Offboarding
 
